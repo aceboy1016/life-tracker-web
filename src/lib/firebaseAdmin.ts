@@ -1,9 +1,10 @@
 import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { buildDigest, type DigestBirthday, type DigestEvent } from '@/lib/digest';
 import { tracksAnniversaries } from '@/types';
+import { toYMD } from '@/lib/time';
 
 function adminApp(): App {
     if (getApps().length) return getApps()[0];
@@ -45,10 +46,18 @@ export async function loadUserData(uid: string): Promise<{ events: DigestEvent[]
     };
 }
 
+type PushMessage = { title: string; body: string; tag?: string };
+
+async function loadUserTokens(uid: string) {
+    return (await adminDb().collection('users').doc(uid).collection('fcmTokens').get()).docs;
+}
+
 /** Sends a notification to every registered device of a user and prunes dead tokens. Returns delivered count. */
-export async function sendToUser(uid: string, message: { title: string; body: string; tag?: string }): Promise<number> {
-    const tokensRef = adminDb().collection('users').doc(uid).collection('fcmTokens');
-    const tokenDocs = (await tokensRef.get()).docs;
+export async function sendToUser(uid: string, message: PushMessage): Promise<number> {
+    return sendToDevices(await loadUserTokens(uid), message);
+}
+
+async function sendToDevices(tokenDocs: QueryDocumentSnapshot[], message: PushMessage): Promise<number> {
     if (tokenDocs.length === 0) return 0;
 
     const res = await getMessaging(adminApp()).sendEachForMulticast({
@@ -71,5 +80,23 @@ export async function sendToUser(uid: string, message: { title: string; body: st
 export async function sendDigestToUser(uid: string, now = Date.now()): Promise<number> {
     const digest = buildDigest(await loadUserData(uid), now, 'Asia/Tokyo');
     if (!digest) return 0;
-    return sendToUser(uid, { ...digest, tag: 'daily-digest' });
+    const tokenDocs = await loadUserTokens(uid);
+    if (tokenDocs.length === 0) return 0;
+
+    const { y, m, d } = toYMD(now, 'Asia/Tokyo');
+    const day = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    // Outside users/{uid}: the client rules cannot modify these server-only claims.
+    const claim = adminDb().collection('dailyDigestClaims').doc(uid).collection('days').doc(day);
+    try {
+        // create() is atomic: concurrent invocations cannot both claim the day.
+        await claim.create({ claimedAt: Timestamp.fromMillis(now) });
+    } catch (error) {
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 6) {
+            return 0; // Firestore ALREADY_EXISTS: this user's day was already claimed.
+        }
+        throw error; // Never send if recording the claim failed for another reason.
+    }
+    // Keep the claim even on partial failure, timeout, or process termination.
+    // Retrying an ambiguous FCM result could deliver the same digest twice.
+    return sendToDevices(tokenDocs, { ...digest, tag: 'daily-digest' });
 }
