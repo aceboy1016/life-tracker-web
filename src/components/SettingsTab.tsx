@@ -24,7 +24,7 @@ function messageFor(e: unknown): string {
     return ERRORS[key] ?? `エラーが発生しました（${key || '不明'}）`;
 }
 
-export default function SettingsTab({ user, onLogOut }: { user: User; onLogOut: () => void }) {
+export default function SettingsTab({ user, onLogOut }: { user: User; onLogOut: () => Promise<void> }) {
     const [support, setSupport] = useState<PushSupport | null>(null);
     const [enabled, setEnabled] = useState(false);
     const [denied, setDenied] = useState(false);
@@ -35,10 +35,10 @@ export default function SettingsTab({ user, onLogOut }: { user: User; onLogOut: 
     useEffect(() => {
         getPushSupport().then((s) => {
             setSupport(s);
-            setEnabled(s === 'supported' && isPushEnabledOnDevice());
+            setEnabled(s === 'supported' && isPushEnabledOnDevice(user.uid));
             setDenied(typeof Notification !== 'undefined' && Notification.permission === 'denied');
         });
-    }, []);
+    }, [user.uid]);
 
     const run = async (fn: () => Promise<void>) => {
         setBusy(true);
@@ -124,7 +124,7 @@ export default function SettingsTab({ user, onLogOut }: { user: User; onLogOut: 
                         <p className="text-[12px] text-ink-3">ログイン中</p>
                         <p className="text-[15px] text-ink mt-0.5 truncate">{user.email}</p>
                     </div>
-                    <button onClick={onLogOut} className="w-full text-left px-4 py-3.5 text-[15px] text-alert hover:bg-surface-2/60">
+                    <button onClick={() => run(onLogOut)} disabled={busy} className="w-full text-left px-4 py-3.5 text-[15px] text-alert hover:bg-surface-2/60">
                         ログアウト
                     </button>
                 </div>
