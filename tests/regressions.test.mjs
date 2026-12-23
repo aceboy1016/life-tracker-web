@@ -250,3 +250,102 @@ test('ホーム項目が購読結果から先に消えても、削除結果が�
     detail.props.onClose();
     assert.equal(find(render(), 'EventDetailModal'), undefined);
 });
+
+function digestHarness() {
+    const claims = new Set();
+    const state = { sends: 0, digest: true, tokens: ['device-a', 'device-b'], createError: null, sendError: null, pruneError: null, partial: false };
+    const ref = (path) => ({
+        collection: (name) => ref(`${path}/${name}`),
+        doc: (id) => ref(`${path}/${id}`),
+        get: async () => ({ docs: path.endsWith('/fcmTokens') ? state.tokens.map((id) => ({ id, ref: { delete: async () => { if (state.pruneError) throw state.pruneError; } } })) : [] }),
+        create: async () => {
+            if (state.createError) throw state.createError;
+            if (claims.has(path)) throw Object.assign(new Error('already exists'), { code: 6 });
+            claims.add(path);
+        },
+    });
+    class Timestamp { static fromMillis(value) { return value; } }
+    const api = load('../src/lib/firebaseAdmin.ts', {
+        'firebase-admin/app': { getApps: () => [{}] },
+        'firebase-admin/auth': {},
+        'firebase-admin/firestore': { getFirestore: () => ({ collection: (name) => ref(name) }), Timestamp },
+        'firebase-admin/messaging': { getMessaging: () => ({ sendEachForMulticast: async () => {
+            state.sends++;
+            if (state.sendError) throw state.sendError;
+            return { successCount: state.partial ? 1 : 2, responses: state.partial ? [{}, { error: { code: 'messaging/registration-token-not-registered' } }] : [{}, {}] };
+        } }) },
+        '@/lib/digest': { buildDigest: () => state.digest ? { title: '確認用', body: '確認用' } : null },
+        '@/types': { tracksAnniversaries: () => false },
+        '@/lib/time': time,
+    });
+    return { api, claims, state };
+}
+
+test('まとめ通知: 同日再実行・同時実行でもユーザーごとの送信は1回', async () => {
+    const { api, state, claims } = digestHarness();
+    const now = Date.parse('2026-06-01T23:00:00Z');
+    const results = await Promise.all(Array.from({ length: 10 }, () => api.sendDigestToUser('user-a', now)));
+    assert.equal(results.reduce((sum, value) => sum + value, 0), 2);
+    assert.equal(state.sends, 1);
+    assert.ok(claims.has('dailyDigestClaims/user-a/days/2026-06-02'));
+    assert.equal(await api.sendDigestToUser('user-a', now), 0);
+    assert.equal(state.sends, 1);
+    await api.sendDigestToUser('user-b', now);
+    assert.equal(state.sends, 2);
+});
+
+test('まとめ通知: 日本時間の午前0時を境に翌日は送信できる', async () => {
+    const { api, state } = digestHarness();
+    await api.sendDigestToUser('user-a', Date.parse('2026-12-31T14:59:59Z'));
+    await api.sendDigestToUser('user-a', Date.parse('2026-12-31T15:00:00Z'));
+    assert.equal(state.sends, 2);
+});
+
+test('まとめ通知: 通知内容や端末がない場合は送信権を消費しない', async () => {
+    const { api, state, claims } = digestHarness();
+    state.digest = false;
+    await api.sendDigestToUser('user-a', 0);
+    state.digest = true;
+    state.tokens = [];
+    await api.sendDigestToUser('user-a', 0);
+    assert.equal(claims.size, 0);
+    assert.equal(state.sends, 0);
+    state.tokens = ['device-a', 'device-b'];
+    await api.sendDigestToUser('user-a', 0);
+    assert.equal(state.sends, 1);
+});
+
+test('まとめ通知: 記録の作成エラー時は送信せず、後の再実行で回復できる', async () => {
+    const { api, state } = digestHarness();
+    state.createError = Object.assign(new Error('permission denied'), { code: 7 });
+    await assert.rejects(api.sendDigestToUser('user-a', 0), /permission denied/);
+    assert.equal(state.sends, 0);
+    state.createError = null;
+    await api.sendDigestToUser('user-a', 0);
+    assert.equal(state.sends, 1);
+});
+
+test('まとめ通知: 送信結果不明・部分失敗・トークン削除失敗でも同日は再送しない', async () => {
+    for (const failure of ['send', 'partial', 'prune']) {
+        const { api, state } = digestHarness();
+        if (failure === 'send') state.sendError = new Error('timeout');
+        else state.partial = true;
+        if (failure === 'prune') state.pruneError = new Error('cleanup failed');
+        if (failure === 'partial') assert.equal(await api.sendDigestToUser('user-a', 0), 1);
+        else await assert.rejects(api.sendDigestToUser('user-a', 0));
+        state.sendError = null;
+        state.pruneError = null;
+        assert.equal(await api.sendDigestToUser('user-a', 0), 0);
+        assert.equal(state.sends, 1);
+    }
+});
+
+test('テスト通知はまとめ通知の同日制限に影響しない', async () => {
+    const { api, state, claims } = digestHarness();
+    await api.sendToUser('user-a', { title: 'テスト', body: 'テスト', tag: 'test' });
+    assert.equal(claims.size, 0);
+    await api.sendDigestToUser('user-a', 0);
+    await api.sendToUser('user-a', { title: 'テスト', body: 'テスト', tag: 'test' });
+    assert.equal(claims.size, 1);
+    assert.equal(state.sends, 3);
+});

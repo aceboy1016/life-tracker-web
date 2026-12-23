@@ -14,6 +14,7 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: 'server-not-configured' }, { status: 500 });
     }
 
+    const now = Date.now();
     const tokenDocs = await adminDb().collectionGroup('fcmTokens').get();
     const uids = [...new Set(tokenDocs.docs.map((d) => d.ref.parent.parent?.id).filter((id): id is string => !!id))];
 
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
     const failures: string[] = [];
     for (const uid of uids) {
         try {
-            delivered += await sendDigestToUser(uid);
+            delivered += await sendDigestToUser(uid, now);
         } catch (e) {
             console.error(`Digest failed for ${uid}:`, e);
             failures.push(uid);
