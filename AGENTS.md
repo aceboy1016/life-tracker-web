@@ -43,7 +43,7 @@ npm run build      # 本番ビルド（push 前に必ず通す）
 ```
 
 - ローカルで動かすには、`.env.local` に Firebase の Web 設定（`NEXT_PUBLIC_FIREBASE_*`）が必要。
-- **既知の lint エラーが 1 件ある**：`src/contexts/AuthContext.tsx` の `react-hooks/set-state-in-effect`。以前からあるもので、ビルドは通る。新しいエラーを増やさないこと。
+- **lint エラーは 0 件を維持する。** `AuthContext.tsx` の既知の `react-hooks/set-state-in-effect` は修正済み。
 - テストフレームワークは入っていない。変更したら、型チェック、ビルド、画面での確認で検証する（8 章）。
 
 ## 5. ディレクトリ構成
@@ -161,7 +161,7 @@ scripts/
 ## 8. 作業の進め方
 
 1. `main` から作業用のブランチを切る。`main` に直接 push しない。
-2. 変更したら `npx tsc --noEmit`、`npm run lint`（エラーが増えていないこと）、`npm run build` を通す。
+2. 変更したら `npx tsc --noEmit`、`npm run lint`（エラーがないこと）、`npm run build` を通す。
 3. UI を変えたら画面で確認する。375px と 390px の幅で、横にはみ出さないことも確かめる（`document.documentElement.scrollWidth === innerWidth`）。
    - Firebase なしで確認するときは、`src/hooks/use*.ts` と `src/contexts/AuthContext.tsx` を一時的にモックに差し替えて `npm run dev` する。**モックは絶対にコミットしない**（コミット前に `git status` と `git diff` で、元に戻っていることを確認する）。
 4. プルリクエストを作る。Vercel がプレビュー用にデプロイし、その結果がコミットのステータスに出る。成功したら `main` にマージする。マージすると本番に自動でデプロイされる。

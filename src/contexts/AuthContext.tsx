@@ -34,24 +34,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
-        try {
-            const auth = getFirebaseAuth();
-            const unsubscribe = onAuthStateChanged(
-                auth,
-                (user) => {
-                    setUser(user);
-                    setLoading(false);
-                },
-                (error) => {
-                    console.error('Auth state error:', error);
-                    setLoading(false);
-                }
-            );
-            return unsubscribe;
-        } catch (error) {
-            console.error('Firebase init error:', error);
-            setLoading(false);
-        }
+        let active = true;
+        let unsubscribe: (() => void) | undefined;
+
+        // Start the external subscription asynchronously, including its error path.
+        // Cleanup also cancels initialization during Strict Mode's setup/cleanup cycle.
+        void Promise.resolve().then(() => {
+            if (!active) return;
+            try {
+                const auth = getFirebaseAuth();
+                unsubscribe = onAuthStateChanged(
+                    auth,
+                    (user) => {
+                        if (!active) return;
+                        setUser(user);
+                        setLoading(false);
+                    },
+                    (error) => {
+                        if (!active) return;
+                        console.error('Auth state error:', error);
+                        setLoading(false);
+                    }
+                );
+            } catch (error) {
+                if (!active) return;
+                console.error('Firebase init error:', error);
+                setLoading(false);
+            }
+        });
+
+        return () => {
+            active = false;
+            unsubscribe?.();
+        };
     }, []);
 
     const signIn = async (email: string, password: string) => {
