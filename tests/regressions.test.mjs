@@ -349,3 +349,84 @@ test('テスト通知はまとめ通知の同日制限に影響しない', async
     assert.equal(claims.size, 1);
     assert.equal(state.sends, 3);
 });
+
+function authInitializationHarness({ initFails = false, subscribeFails = false } = {}) {
+    const states = [null, true];
+    let cursor = 0;
+    let effect;
+    const calls = { init: 0, unsubscribe: 0, writes: 0 };
+    let callbacks;
+    const { AuthProvider } = load('../src/contexts/AuthContext.tsx', {
+        react: {
+            createContext: () => ({ Provider: 'provider' }),
+            useState: () => {
+                const index = cursor++;
+                return [states[index], (value) => { states[index] = value; calls.writes++; }];
+            },
+            useEffect: (fn) => { effect = fn; },
+        },
+        'react/jsx-runtime': { jsx: (_, props) => props },
+        'firebase/auth': { onAuthStateChanged: (_, success, failure) => {
+            if (subscribeFails) throw new Error('subscription failed');
+            callbacks = { success, failure };
+            return () => { calls.unsubscribe++; };
+        } },
+        '@/lib/firebase': { getFirebaseAuth: () => {
+            calls.init++;
+            if (initFails) throw new Error('initialization failed');
+            return {};
+        } },
+        '@/lib/notifications': {},
+    }, { console: { error: () => {} } });
+    AuthProvider({ children: null });
+    return { states, calls, setup: () => effect(), getCallbacks: () => callbacks };
+}
+
+test('認証初期化: ユーザー復元・ログアウトと購読解除', async () => {
+    const h = authInitializationHarness();
+    const cleanup = h.setup();
+    assert.equal(h.calls.writes, 0);
+    await Promise.resolve();
+    assert.equal(h.states[1], true);
+    const user = { uid: 'user-a' };
+    h.getCallbacks().success(user);
+    assert.equal(h.states[0], user);
+    assert.equal(h.states[1], false);
+    h.getCallbacks().success(null);
+    assert.equal(h.states[0], null);
+    cleanup();
+    assert.equal(h.calls.unsubscribe, 1);
+    const writes = h.calls.writes;
+    h.getCallbacks().success(user);
+    h.getCallbacks().failure(new Error('late callback'));
+    assert.equal(h.calls.writes, writes);
+});
+
+test('認証初期化: 初期化失敗・購読開始失敗・購読エラーで読み込みを終了', async () => {
+    for (const options of [{ initFails: true }, { subscribeFails: true }, {}]) {
+        const h = authInitializationHarness(options);
+        const cleanup = h.setup();
+        assert.equal(h.calls.writes, 0);
+        await Promise.resolve();
+        if (!options.initFails && !options.subscribeFails) h.getCallbacks().failure(new Error('auth error'));
+        assert.equal(h.states[0], null);
+        assert.equal(h.states[1], false);
+        cleanup();
+    }
+});
+
+test('認証初期化: Strict Modeの再セットアップと初期化前のアンマウント', async () => {
+    const h = authInitializationHarness();
+    const firstCleanup = h.setup();
+    firstCleanup();
+    const secondCleanup = h.setup();
+    await Promise.resolve();
+    assert.equal(h.calls.init, 1);
+    secondCleanup();
+    assert.equal(h.calls.unsubscribe, 1);
+    const cancelled = authInitializationHarness({ initFails: true });
+    cancelled.setup()();
+    await Promise.resolve();
+    assert.equal(cancelled.calls.init, 0);
+    assert.equal(cancelled.calls.writes, 0);
+});
