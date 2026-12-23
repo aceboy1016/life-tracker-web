@@ -61,7 +61,7 @@ export default function GiftSheet({ gift, knownNames, initialFrom = '', onClose,
     return (
         <Sheet
             title={<SheetTitle title={gift ? 'いただきものを編集' : 'いただきものを記録'} subtitle="誰に何をもらったか残しておく" />}
-            onClose={onClose}
+            onClose={onClose} busy={saving}
         >
             <form onSubmit={handleSubmit} className="space-y-6">
                 <div>

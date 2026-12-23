@@ -49,6 +49,7 @@ export default function SettingsTab({ user, onLogOut }: { user: User; onLogOut: 
         } catch (e) {
             setError(messageFor(e));
         } finally {
+            setEnabled(isPushEnabledOnDevice(user.uid));
             setBusy(false);
         }
     };

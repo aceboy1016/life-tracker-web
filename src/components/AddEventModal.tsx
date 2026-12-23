@@ -63,7 +63,7 @@ export default function AddEventModal({ initial, onClose, onAdd }: AddEventModal
     };
 
     return (
-        <Sheet title={<SheetTitle title="追加" />} onClose={onClose}>
+        <Sheet title={<SheetTitle title="追加" />} onClose={onClose} busy={loading}>
             <form onSubmit={handleSubmit} className="space-y-6">
                 <div>
                     <Label>名前</Label>

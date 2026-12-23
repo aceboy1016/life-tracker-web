@@ -10,6 +10,7 @@ export type PushSupport = 'supported' | 'needs-install' | 'unsupported';
 
 const TOKEN_KEY = 'lifetracker.pushToken';
 const OWNER_KEY = 'lifetracker.pushTokenOwner';
+const PENDING_KEY = 'lifetracker.pushTokenPending';
 
 function isIOS(): boolean {
     return (
@@ -56,17 +57,30 @@ function readStoredOwner(): string | null {
 function writeStoredToken(token: string | null, uid?: string) {
     // Persist before registering on the server so logout can always find the token.
     if (token && uid) {
+        localStorage.setItem(PENDING_KEY, 'true');
         localStorage.setItem(TOKEN_KEY, token);
         localStorage.setItem(OWNER_KEY, uid);
     } else {
         localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem(OWNER_KEY);
+        localStorage.removeItem(PENDING_KEY);
     }
 }
 
 /** Whether this device currently has notifications turned on. */
 export function isPushEnabledOnDevice(uid: string): boolean {
-    return typeof Notification !== 'undefined' && Notification.permission === 'granted' && !!readStoredToken() && readStoredOwner() === uid;
+    try {
+        // Older successful registrations have no pending marker. Keep them enabled.
+        return (
+            typeof Notification !== 'undefined' &&
+            Notification.permission === 'granted' &&
+            !!readStoredToken() &&
+            readStoredOwner() === uid &&
+            localStorage.getItem(PENDING_KEY) !== 'true'
+        );
+    } catch {
+        return false;
+    }
 }
 
 /** Bind Firebase to our custom worker before deleting a token, including after reload. */
@@ -111,12 +125,14 @@ export async function enablePush(uid: string): Promise<void> {
         userAgent: navigator.userAgent,
         createdAt: serverTimestamp(),
     });
+    localStorage.removeItem(PENDING_KEY);
 }
 
 export async function disablePush(uid: string): Promise<void> {
     const token = readStoredToken();
     if (!token) return;
     // Do not claim success (or log out) if revocation fails.
+    localStorage.setItem(PENDING_KEY, 'true');
     await revokeDeviceToken();
     const owner = readStoredOwner();
     if (!owner || owner === uid) {

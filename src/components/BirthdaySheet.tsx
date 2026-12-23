@@ -62,7 +62,7 @@ export default function BirthdaySheet({ birthday, gifts, giftsError, onRetryGift
                         </div>
                     </div>
                 }
-                onClose={onClose}
+                onClose={onClose} busy={saving}
             >
                 <div className="space-y-2.5">
                     <div className={`${cardClass} px-5 py-5`}>
@@ -185,7 +185,7 @@ export default function BirthdaySheet({ birthday, gifts, giftsError, onRetryGift
     const selectClass = `${inputClass} appearance-none text-center`;
 
     return (
-        <Sheet title={<SheetTitle title={birthday ? '誕生日を編集' : '誕生日を追加'} />} onClose={onClose}>
+        <Sheet title={<SheetTitle title={birthday ? '誕生日を編集' : '誕生日を追加'} />} onClose={onClose} busy={saving}>
             <form onSubmit={handleSubmit} className="space-y-6">
                 <div>
                     <Label>名前</Label>
@@ -290,7 +290,7 @@ export default function BirthdaySheet({ birthday, gifts, giftsError, onRetryGift
 
                 <div className={birthday ? 'grid grid-cols-2 gap-2' : ''}>
                     {birthday && (
-                        <button type="button" onClick={() => setEditing(false)} className={secondaryButtonClass}>
+                        <button type="button" disabled={saving} onClick={() => setEditing(false)} className={secondaryButtonClass}>
                             キャンセル
                         </button>
                     )}
