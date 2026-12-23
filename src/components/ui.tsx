@@ -42,10 +42,10 @@ export function Pill({ children, tone = 'muted' }: { children: ReactNode; tone?:
 }
 
 /** Bottom sheet on mobile, centered dialog on larger screens. Closes on Escape or backdrop tap. */
-export function Sheet({ title, onClose, children }: { title?: ReactNode; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children, busy = false }: { title?: ReactNode; onClose: () => void; children: ReactNode; busy?: boolean }) {
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
+            if (e.key === 'Escape' && !busy) onClose();
         };
         const prevOverflow = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
@@ -54,11 +54,11 @@ export function Sheet({ title, onClose, children }: { title?: ReactNode; onClose
             document.body.style.overflow = prevOverflow;
             window.removeEventListener('keydown', onKey);
         };
-    }, [onClose]);
+    }, [onClose, busy]);
 
     return (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true">
-            <div className="absolute inset-0 bg-black/25" onClick={onClose} />
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-busy={busy}>
+            <div className="absolute inset-0 bg-black/25" onClick={busy ? undefined : onClose} />
             <div className="relative w-full sm:max-w-md max-h-[92dvh] overflow-y-auto bg-canvas rounded-t-[28px] sm:rounded-[28px] shadow-[0_-8px_40px_rgba(0,0,0,0.08)] pb-[env(safe-area-inset-bottom)]">
                 <div className="sm:hidden flex justify-center pt-2.5">
                     <div className="w-9 h-1 rounded-full bg-ink/10" />
@@ -67,8 +67,9 @@ export function Sheet({ title, onClose, children }: { title?: ReactNode; onClose
                     <div className="min-w-0 flex-1">{title}</div>
                     <button
                         onClick={onClose}
+                        disabled={busy}
                         aria-label="閉じる"
-                        className="w-8 h-8 shrink-0 rounded-full bg-surface-2 flex items-center justify-center text-ink-2 hover:text-ink"
+                        className="w-8 h-8 shrink-0 rounded-full bg-surface-2 flex items-center justify-center text-ink-2 hover:text-ink disabled:opacity-30"
                     >
                         <X size={16} strokeWidth={2} />
                     </button>

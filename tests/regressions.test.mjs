@@ -62,7 +62,7 @@ function pushHarness({ token = 'old-token', owner = 'user-a', revokeFails = fals
         navigator: { userAgent: 'test', serviceWorker: { register: async () => ({}), ready: Promise.resolve({}) } },
         process: { env: { NEXT_PUBLIC_FIREBASE_VAPID_KEY: 'test-public-key' } },
     });
-    return { api, calls, storage };
+    return { api, calls, storage, firestore };
 }
 
 test('通知状態は登録したユーザーに限りオンになる', () => {
@@ -429,4 +429,56 @@ test('認証初期化: Strict Modeの再セットアップと初期化前のア�
     await Promise.resolve();
     assert.equal(cancelled.calls.init, 0);
     assert.equal(cancelled.calls.writes, 0);
+});
+
+
+test('通知登録失敗後も再読み込みでオンにならず、再試行成功後にオンになる', async () => {
+    const { api, storage, firestore } = pushHarness({ token: null, owner: null });
+    const save = firestore.setDoc;
+    firestore.setDoc = async () => { throw new Error('permission-denied'); };
+    await assert.rejects(api.enablePush('user-a'), /permission-denied/);
+    assert.equal(api.isPushEnabledOnDevice('user-a'), false);
+    assert.equal(storage.get('lifetracker.pushToken'), 'new-token');
+    assert.equal(storage.get('lifetracker.pushTokenOwner'), 'user-a');
+    firestore.setDoc = save;
+    await api.enablePush('user-a');
+    assert.equal(api.isPushEnabledOnDevice('user-a'), true);
+    assert.equal(api.isPushEnabledOnDevice('user-b'), false);
+});
+
+test('通知登録失敗後もログアウト用の解除情報を保持する', async () => {
+    const { api, storage, firestore } = pushHarness();
+    firestore.setDoc = async () => { throw new Error('offline'); };
+    await assert.rejects(api.enablePush('user-a'));
+    await api.disablePush('user-a');
+    assert.equal(storage.size, 0);
+});
+
+test('FCM解除後のFirestore削除失敗をオンと表示しない', async () => {
+    const { api } = pushHarness({ removeFails: true });
+    await assert.rejects(api.disablePush('user-a'));
+    assert.equal(api.isPushEnabledOnDevice('user-a'), false);
+});
+
+test('処理中のSheetは背景・Escapeで閉じず、閉じるボタンも無効になる', () => {
+    let onKey;
+    let closed = 0;
+    const jsx = (type, props) => ({ type, props });
+    const { Sheet } = load('../src/components/ui.tsx', {
+        react: { useEffect: (fn) => fn() },
+        'react/jsx-runtime': { jsx, jsxs: jsx },
+        'lucide-react': { X: 'X' },
+        '@/lib/icons': {},
+    }, {
+        document: { body: { style: { overflow: '' } } },
+        window: { addEventListener: (_, fn) => { onKey = fn; }, removeEventListener: () => {} },
+    });
+    for (const busy of [true, false]) {
+        const tree = Sheet({ busy, onClose: () => closed++, children: null });
+        tree.props.children[0].props.onClick?.();
+        onKey({ key: 'Escape' });
+        const button = tree.props.children[1].props.children[1].props.children[1];
+        assert.equal(button.props.disabled, busy);
+        assert.equal(closed, busy ? 0 : 2);
+    }
 });

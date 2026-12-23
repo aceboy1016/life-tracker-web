@@ -86,7 +86,7 @@ export default function EventDetailModal({ event, now, onClose, onUpdateToToday,
         };
 
         return (
-            <Sheet title={header} onClose={onClose}>
+            <Sheet title={header} onClose={onClose} busy={saving}>
                 <div className="space-y-6">
                     <div>
                         <Label>名前</Label>
@@ -110,7 +110,7 @@ export default function EventDetailModal({ event, now, onClose, onUpdateToToday,
                     </div>
                     {error && <p role="alert" className="text-alert text-[13px]">{error}</p>}
                     <div className="grid grid-cols-2 gap-2">
-                        <button onClick={() => setEditing(false)} className={secondaryButtonClass}>
+                        <button disabled={saving} onClick={() => setEditing(false)} className={secondaryButtonClass}>
                             キャンセル
                         </button>
                         <button onClick={handleSave} disabled={saving || !name.trim() || !date} className={primaryButtonClass}>
@@ -129,7 +129,7 @@ export default function EventDetailModal({ event, now, onClose, onUpdateToToday,
     const occasions = tracksAnniversaries(event.group) && d ? upcomingOccasions(d, now) : [];
 
     return (
-        <Sheet title={header} onClose={onClose}>
+        <Sheet title={header} onClose={onClose} busy={saving}>
             <div className="space-y-2.5">
                 <div className={`${cardClass} px-5 py-5`}>
                     {origin && days !== null ? (
