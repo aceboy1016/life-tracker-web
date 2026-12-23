@@ -7,6 +7,7 @@ import { Avatar } from '@/lib/icons';
 import { formatYMD, nextBirthday } from '@/lib/time';
 import {
     Label,
+    LoadError,
     Segmented,
     Sheet,
     SheetTitle,
@@ -19,10 +20,12 @@ import {
 interface BirthdaySheetProps {
     birthday?: Birthday;
     gifts: Gift[];
+    giftsError?: string | null;
+    onRetryGifts?: () => void;
     now: number;
     onClose: () => void;
     onSave: (data: BirthdayInput) => Promise<void>;
-    onDelete?: () => void;
+    onDelete?: () => Promise<void>;
 }
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -31,7 +34,7 @@ function daysInMonth(month: number) {
     return new Date(2024, month, 0).getDate(); // leap year so Feb 29 is selectable
 }
 
-export default function BirthdaySheet({ birthday, gifts, now, onClose, onSave, onDelete }: BirthdaySheetProps) {
+export default function BirthdaySheet({ birthday, gifts, giftsError, onRetryGifts, now, onClose, onSave, onDelete }: BirthdaySheetProps) {
     const [editing, setEditing] = useState(!birthday);
     const [name, setName] = useState(birthday?.name ?? '');
     const [reading, setReading] = useState(birthday?.reading ?? '');
@@ -86,7 +89,8 @@ export default function BirthdaySheet({ birthday, gifts, now, onClose, onSave, o
                         </p>
                     </div>
 
-                    {theirGifts.length > 0 && (
+                    {giftsError && onRetryGifts && <LoadError message={giftsError} onRetry={onRetryGifts} />}
+                    {!giftsError && theirGifts.length > 0 && (
                         <div className={`${cardClass} divide-y divide-line`}>
                             <p className="px-4 pt-3 pb-2 text-[12px] text-ink-3">この人からのいただきもの</p>
                             {theirGifts.map((g) => (
@@ -116,15 +120,25 @@ export default function BirthdaySheet({ birthday, gifts, now, onClose, onSave, o
                     )}
                 </div>
 
+                {error && <p role="alert" className="text-alert text-[13px] mt-4">{error}</p>}
                 <div className="grid grid-cols-2 gap-2 mt-6">
-                    <button onClick={() => setEditing(true)} className={secondaryButtonClass}>
+                    <button disabled={saving} onClick={() => { setError(''); setEditing(true); }} className={secondaryButtonClass}>
                         編集
                     </button>
                     <button
-                        onClick={() => {
+                        disabled={saving}
+                        onClick={async () => {
                             if (confirmDelete) {
-                                onDelete?.();
-                                onClose();
+                                setSaving(true);
+                                setError('');
+                                try {
+                                    await onDelete?.();
+                                    onClose();
+                                } catch {
+                                    setError('削除できませんでした。もう一度お試しください');
+                                } finally {
+                                    setSaving(false);
+                                }
                             } else setConfirmDelete(true);
                         }}
                         className={`${secondaryButtonClass} ${confirmDelete ? '!bg-alert-soft !text-alert !border-alert/30' : ''}`}
@@ -148,6 +162,7 @@ export default function BirthdaySheet({ birthday, gifts, now, onClose, onSave, o
             return;
         }
         setSaving(true);
+        setError('');
         try {
             await onSave({
                 name: name.trim(),
@@ -271,7 +286,7 @@ export default function BirthdaySheet({ birthday, gifts, now, onClose, onSave, o
                     />
                 </div>
 
-                {error && <p className="text-alert text-[13px] px-1">{error}</p>}
+                {error && <p role="alert" className="text-alert text-[13px] px-1">{error}</p>}
 
                 <div className={birthday ? 'grid grid-cols-2 gap-2' : ''}>
                     {birthday && (

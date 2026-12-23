@@ -11,7 +11,7 @@ interface GiftSheetProps {
     initialFrom?: string;
     onClose: () => void;
     onSave: (data: GiftInput) => Promise<void>;
-    onDelete?: () => void;
+    onDelete?: () => Promise<void>;
 }
 
 export default function GiftSheet({ gift, knownNames, initialFrom = '', onClose, onSave, onDelete }: GiftSheetProps) {
@@ -38,6 +38,7 @@ export default function GiftSheet({ gift, knownNames, initialFrom = '', onClose,
             return;
         }
         setSaving(true);
+        setError('');
         try {
             await onSave({
                 from: from.trim(),
@@ -148,16 +149,25 @@ export default function GiftSheet({ gift, knownNames, initialFrom = '', onClose,
                     />
                 </div>
 
-                {error && <p className="text-alert text-[13px] px-1">{error}</p>}
+                {error && <p role="alert" className="text-alert text-[13px] px-1">{error}</p>}
 
                 <div className={gift && onDelete ? 'grid grid-cols-[auto_1fr] gap-2' : ''}>
                     {gift && onDelete && (
                         <button
                             type="button"
-                            onClick={() => {
+                            disabled={saving}
+                            onClick={async () => {
                                 if (confirmDelete) {
-                                    onDelete();
-                                    onClose();
+                                    setSaving(true);
+                                    setError('');
+                                    try {
+                                        await onDelete?.();
+                                        onClose();
+                                    } catch {
+                                        setError('削除できませんでした。もう一度お試しください');
+                                    } finally {
+                                        setSaving(false);
+                                    }
                                 } else setConfirmDelete(true);
                             }}
                             className={`${secondaryButtonClass} ${confirmDelete ? '!bg-alert-soft !text-alert !border-alert/30' : ''}`}

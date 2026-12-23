@@ -24,8 +24,8 @@ interface EventDetailModalProps {
     now: number;
     onClose: () => void;
     /** Moves the item's date to today (e.g. got a haircut again), with undo. */
-    onUpdateToToday: (event: LifeEvent) => void;
-    onDelete: (event: LifeEvent) => void;
+    onUpdateToToday: (event: LifeEvent) => Promise<void>;
+    onDelete: (event: LifeEvent) => Promise<void>;
     onUpdate: (id: string, data: Partial<EventInput>) => Promise<void>;
 }
 
@@ -38,6 +38,19 @@ export default function EventDetailModal({ event, now, onClose, onUpdateToToday,
     const [date, setDate] = useState(() => toDateInputValue(event.lastExecutedDate ?? new Date()));
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [error, setError] = useState('');
+    const runAction = async (action: () => Promise<void>, message: string) => {
+        setSaving(true);
+        setError('');
+        try {
+            await action();
+            onClose();
+        } catch {
+            setError(message);
+        } finally {
+            setSaving(false);
+        }
+    };
 
     const groupLabel = EVENT_GROUPS.find((g) => g.key === (editing ? group : event.group))?.label;
 
@@ -55,6 +68,7 @@ export default function EventDetailModal({ event, now, onClose, onUpdateToToday,
         const handleSave = async () => {
             if (!name.trim() || !date) return;
             setSaving(true);
+            setError('');
             try {
                 await onUpdate(event.id, {
                     name: name.trim(),
@@ -64,6 +78,8 @@ export default function EventDetailModal({ event, now, onClose, onUpdateToToday,
                     lastExecutedDate: fromDateInputValue(date),
                 });
                 onClose();
+            } catch {
+                setError('保存できませんでした。もう一度お試しください');
             } finally {
                 setSaving(false);
             }
@@ -92,6 +108,7 @@ export default function EventDetailModal({ event, now, onClose, onUpdateToToday,
                         <Label hint="任意">メモ</Label>
                         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className={`${inputClass} resize-none`} />
                     </div>
+                    {error && <p role="alert" className="text-alert text-[13px]">{error}</p>}
                     <div className="grid grid-cols-2 gap-2">
                         <button onClick={() => setEditing(false)} className={secondaryButtonClass}>
                             キャンセル
@@ -161,27 +178,26 @@ export default function EventDetailModal({ event, now, onClose, onUpdateToToday,
                 )}
             </div>
 
+            {error && <p role="alert" className="text-alert text-[13px] mt-4">{error}</p>}
             <div className="mt-6 space-y-2">
                 {!tracksAnniversaries(event.group) && (
                     <button
-                        onClick={() => {
-                            onUpdateToToday(event);
-                            onClose();
-                        }}
+                        disabled={saving}
+                        onClick={() => runAction(() => onUpdateToToday(event), '日付を更新できませんでした。もう一度お試しください')}
                         className={`${primaryButtonClass} w-full`}
                     >
                         日付を今日に更新
                     </button>
                 )}
                 <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => setEditing(true)} className={secondaryButtonClass}>
+                    <button disabled={saving} onClick={() => { setError(''); setEditing(true); }} className={secondaryButtonClass}>
                         編集
                     </button>
                     <button
+                        disabled={saving}
                         onClick={() => {
                             if (confirmDelete) {
-                                onDelete(event);
-                                onClose();
+                                void runAction(() => onDelete(event), '削除できませんでした。もう一度お試しください');
                             } else setConfirmDelete(true);
                         }}
                         className={`${secondaryButtonClass} ${confirmDelete ? '!bg-alert-soft !text-alert !border-alert/30' : ''}`}
