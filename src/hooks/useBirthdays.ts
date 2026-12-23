@@ -11,6 +11,14 @@ export function useBirthdays() {
     const [birthdays, setBirthdays] = useState<Birthday[]>([]);
     const [loading, setLoading] = useState(true);
 
+    const [error, setError] = useState<string | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    const retry = useCallback(() => {
+        setError(null);
+        setLoading(true);
+        setAttempt((value) => value + 1);
+    }, []);
+
     useEffect(() => {
         if (!user) return;
         return onSnapshot(
@@ -33,14 +41,16 @@ export function useBirthdays() {
                         };
                     })
                 );
+                setError(null);
                 setLoading(false);
             },
             (error) => {
                 console.error('Failed to load birthdays:', error);
+                setError('誕生日を読み込めませんでした。接続を確認して再試行してください。');
                 setLoading(false);
             }
         );
-    }, [user]);
+    }, [user, attempt]);
 
     const createBirthday = useCallback(
         async (data: BirthdayInput) => {
@@ -66,5 +76,5 @@ export function useBirthdays() {
         [user]
     );
 
-    return { birthdays, loading, createBirthday, updateBirthday, deleteBirthday };
+    return { birthdays, loading, error, retry, createBirthday, updateBirthday, deleteBirthday };
 }

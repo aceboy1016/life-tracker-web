@@ -218,3 +218,13 @@ export function SpanText({
         </span>
     );
 }
+
+/** A failed subscription is distinct from an empty collection. */
+export function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+    return (
+        <div className={`${cardClass} p-4 mb-4`}>
+            <p role="alert" className="text-[13px] text-alert">{message}</p>
+            <button type="button" onClick={onRetry} className={`${secondaryButtonClass} mt-3`}>再試行</button>
+        </div>
+    );
+}

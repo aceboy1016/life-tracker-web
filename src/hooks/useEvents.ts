@@ -32,6 +32,14 @@ export function useEvents() {
     const [events, setEvents] = useState<LifeEvent[]>([]);
     const [loading, setLoading] = useState(true);
 
+    const [error, setError] = useState<string | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    const retry = useCallback(() => {
+        setError(null);
+        setLoading(true);
+        setAttempt((value) => value + 1);
+    }, []);
+
     useEffect(() => {
         if (!user) {
             setEvents([]);
@@ -69,15 +77,17 @@ export function useEvents() {
                         : undefined,
                 };
             });
+            setError(null);
             setEvents(fetchedEvents);
             setLoading(false);
         }, (error) => {
             console.error('Failed to load events:', error);
+            setError('項目を読み込めませんでした。接続を確認して再試行してください。');
             setLoading(false);
         });
 
         return unsubscribe;
-    }, [user]);
+    }, [user, attempt]);
 
     const createEvent = useCallback(
         async (data: EventInput) => {
@@ -129,5 +139,5 @@ export function useEvents() {
         [user]
     );
 
-    return { events, loading, createEvent, markAsExecuted, updateEvent, deleteEvent };
+    return { events, loading, error, retry, createEvent, markAsExecuted, updateEvent, deleteEvent };
 }

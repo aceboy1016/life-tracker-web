@@ -17,7 +17,7 @@ import GiftSheet from '@/components/GiftSheet';
 import BirthdaysTab from '@/components/BirthdaysTab';
 import BirthdaySheet from '@/components/BirthdaySheet';
 import SettingsTab from '@/components/SettingsTab';
-import { GroupHeader, Toast, ToastState, cardClass } from '@/components/ui';
+import { GroupHeader, LoadError, Toast, ToastState, cardClass } from '@/components/ui';
 import { Avatar, Glyph, IconTile } from '@/lib/icons';
 import { LifeEvent, EventGroup, EVENT_GROUPS, Gift, Birthday, tracksAnniversaries } from '@/types';
 import { nextBirthday, upcomingOccasions } from '@/lib/time';
@@ -47,20 +47,22 @@ const SUGGESTIONS: { name: string; group: EventGroup; icon: string }[] = [
 
 export default function Dashboard() {
     const { user, logOut } = useAuth();
-    const { events, loading, createEvent, markAsExecuted, updateEvent, deleteEvent } = useEvents();
-    const { gifts, loading: giftsLoading, createGift, updateGift, deleteGift } = useGifts();
-    const { birthdays, loading: birthdaysLoading, createBirthday, updateBirthday, deleteBirthday } = useBirthdays();
+    const { events, loading, error: eventsError, retry: retryEvents, createEvent, markAsExecuted, updateEvent, deleteEvent } = useEvents();
+    const { gifts, loading: giftsLoading, error: giftsError, retry: retryGifts, createGift, updateGift, deleteGift } = useGifts();
+    const { birthdays, loading: birthdaysLoading, error: birthdaysError, retry: retryBirthdays, createBirthday, updateBirthday, deleteBirthday } = useBirthdays();
     const now = useNow();
 
     const [tab, setTab] = useState<Tab>('home');
     const [search, setSearch] = useState('');
     const [addEvent, setAddEvent] = useState<{ name: string; group: EventGroup; icon: string } | null>(null);
-    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [selectedSnapshot, setSelectedSnapshot] = useState<LifeEvent | null>(null);
     const [giftSheet, setGiftSheet] = useState<{ gift?: Gift; from?: string } | null>(null);
     const [birthdaySheet, setBirthdaySheet] = useState<{ birthday?: Birthday } | null>(null);
     const [toast, setToast] = useState<ToastState | null>(null);
 
-    const selectedEvent = events.find((e) => e.id === selectedId) ?? null;
+    // Firestore removes a deleted row locally before the server confirms it.
+    // Keep the sheet mounted until the operation succeeds or its error is shown.
+    const selectedEvent = events.find((e) => e.id === selectedSnapshot?.id) ?? selectedSnapshot;
 
     const showToast = useCallback((message: string, onUndo?: () => void) => {
         setToast({ id: Date.now(), message, onUndo });
@@ -68,21 +70,22 @@ export default function Dashboard() {
     const dismissToast = useCallback(() => setToast(null), []);
 
     const handleUpdateToToday = useCallback(
-        (event: LifeEvent) => {
+        async (event: LifeEvent) => {
             const previous = event.lastExecutedDate;
-            markAsExecuted(event.id).catch(() => showToast('更新できませんでした'));
+            await markAsExecuted(event.id);
             showToast(`「${event.name}」を今日の日付にしました`, () => {
-                updateEvent(event.id, { lastExecutedDate: previous });
+                updateEvent(event.id, { lastExecutedDate: previous })
+                    .then(() => showToast('元の日付に戻しました'))
+                    .catch(() => showToast('元の日付に戻せませんでした。接続を確認して、詳細画面から日付を編集してください。'));
             });
         },
         [markAsExecuted, updateEvent, showToast]
     );
 
     const handleDelete = useCallback(
-        (event: LifeEvent) => {
-            deleteEvent(event.id)
-                .then(() => showToast(`「${event.name}」を削除しました`))
-                .catch(() => showToast('削除できませんでした'));
+        async (event: LifeEvent) => {
+            await deleteEvent(event.id);
+            showToast(`「${event.name}」を削除しました`);
         },
         [deleteEvent, showToast]
     );
@@ -103,7 +106,7 @@ export default function Dashboard() {
                     todayText: `${e.name}から`,
                     value: o.label,
                     upcomingText: `${e.name} · ${o.label}`,
-                    open: () => setSelectedId(e.id),
+                    open: () => setSelectedSnapshot(e),
                 });
             }
         }
@@ -138,7 +141,7 @@ export default function Dashboard() {
     })).filter((g) => g.items.length > 0);
 
     const knownNames = useMemo(() => [...new Set(gifts.map((g) => g.from))], [gifts]);
-    const openRow = (e: LifeEvent) => setSelectedId(e.id);
+    const openRow = (e: LifeEvent) => setSelectedSnapshot(e);
 
     const title = { home: 'ホーム', birthdays: '誕生日', gifts: 'いただきもの', settings: '設定' }[tab];
 
@@ -166,7 +169,10 @@ export default function Dashboard() {
             </header>
 
             <main className="max-w-xl mx-auto px-5 pt-2 pb-[calc(7rem+env(safe-area-inset-bottom))]">
-                {tab === 'home' && (
+                {tab === 'home' && eventsError && <LoadError message={eventsError} onRetry={retryEvents} />}
+                {(tab === 'home' || tab === 'birthdays') && birthdaysError && <LoadError message={birthdaysError} onRetry={retryBirthdays} />}
+                {tab === 'gifts' && giftsError && <LoadError message={giftsError} onRetry={retryGifts} />}
+                {tab === 'home' && !eventsError && !birthdaysError && (
                     <>
                         {/* Today */}
                         <section className="mb-7">
@@ -252,7 +258,7 @@ export default function Dashboard() {
                     </>
                 )}
 
-                {tab === 'birthdays' && (
+                {tab === 'birthdays' && !birthdaysError && (
                     <BirthdaysTab
                         birthdays={birthdays}
                         loading={birthdaysLoading}
@@ -261,7 +267,7 @@ export default function Dashboard() {
                     />
                 )}
 
-                {tab === 'gifts' && (
+                {tab === 'gifts' && !giftsError && (
                     <GiftsTab
                         gifts={gifts}
                         loading={giftsLoading}
@@ -310,7 +316,7 @@ export default function Dashboard() {
                     key={selectedEvent.id}
                     event={selectedEvent}
                     now={now}
-                    onClose={() => setSelectedId(null)}
+                    onClose={() => setSelectedSnapshot(null)}
                     onUpdateToToday={handleUpdateToToday}
                     onDelete={handleDelete}
                     onUpdate={updateEvent}
@@ -321,6 +327,8 @@ export default function Dashboard() {
                     key={birthdaySheet.birthday?.id ?? 'new'}
                     birthday={birthdaySheet.birthday}
                     gifts={gifts}
+                    giftsError={giftsError}
+                    onRetryGifts={retryGifts}
                     now={now}
                     onClose={() => setBirthdaySheet(null)}
                     onSave={(data) =>
@@ -328,9 +336,10 @@ export default function Dashboard() {
                     }
                     onDelete={
                         birthdaySheet.birthday
-                            ? () => {
+                            ? async () => {
                                   const b = birthdaySheet.birthday!;
-                                  deleteBirthday(b.id).then(() => showToast(`${b.name}さんの誕生日を削除しました`));
+                                  await deleteBirthday(b.id);
+                                  showToast(`${b.name}さんの誕生日を削除しました`);
                               }
                             : undefined
                     }
@@ -346,9 +355,10 @@ export default function Dashboard() {
                     onSave={(data) => (giftSheet.gift ? updateGift(giftSheet.gift.id, data) : createGift(data))}
                     onDelete={
                         giftSheet.gift
-                            ? () => {
+                            ? async () => {
                                   const g = giftSheet.gift!;
-                                  deleteGift(g.id).then(() => showToast(`${g.from}さんの記録を削除しました`));
+                                  await deleteGift(g.id);
+                                  showToast(`${g.from}さんの記録を削除しました`);
                               }
                             : undefined
                     }

@@ -130,3 +130,123 @@ test('未登録端末のログアウトでは通知APIに触れない', async ()
         assert.deepEqual(calls, fail ? ['revoke'] : ['revoke', 'sign-out']);
     }
 });
+
+for (const [hook, collectionName] of [['useEvents', 'events'], ['useBirthdays', 'birthdays'], ['useGifts', 'gifts']]) {
+    test(`${hook}: 読み込み失敗を公開し、再試行で購読を再開する`, () => {
+        const states = [];
+        let cursor = 0;
+        let effect;
+        let previousDeps;
+        let cleanup;
+        let unsubscribed = 0;
+        const subscriptions = [];
+        const user = { uid: 'test-user' };
+        const api = load(`../src/hooks/${hook}.ts`, {
+            react: {
+                useState: (initial) => {
+                    const index = cursor++;
+                    if (!(index in states)) states[index] = initial;
+                    return [states[index], (value) => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
+                },
+                useCallback: (fn) => fn,
+                useEffect: (fn, deps) => {
+                    if (!previousDeps || deps.some((value, index) => value !== previousDeps[index])) {
+                        previousDeps = deps;
+                        effect = fn;
+                    }
+                },
+            },
+            'firebase/firestore': {
+                collection: () => collectionName, query: (ref) => ref, orderBy: () => null,
+                onSnapshot: (_, success, failure) => {
+                    subscriptions.push({ success, failure });
+                    return () => { unsubscribed++; };
+                },
+            },
+            '@/lib/firebase': { getFirebaseDB: () => ({}) },
+            '@/contexts/AuthContext': { useAuth: () => ({ user }) },
+            '@/lib/icons': { iconForCategory: () => 'star' },
+            '@/types': { EVENT_GROUPS: [] },
+        }, { console: { error: () => {} } });
+        const render = () => {
+            cursor = 0;
+            const result = api[hook]();
+            if (effect) {
+                cleanup?.();
+                cleanup = effect();
+                effect = undefined;
+            }
+            return result;
+        };
+        let result = render();
+        assert.equal(result.loading, true);
+        subscriptions[0].failure(new Error('permission-denied'));
+        result = render();
+        assert.match(result.error, /読み込めませんでした/);
+        assert.equal(result.loading, false);
+        result.retry();
+        result = render();
+        assert.equal(result.error, null);
+        assert.equal(result.loading, true);
+        assert.equal(subscriptions.length, 2);
+        assert.equal(unsubscribed, 1);
+        subscriptions[1].success({ docs: [] });
+        result = render();
+        assert.equal(result.loading, false);
+        assert.equal(result.error, null);
+        assert.equal(result[collectionName].length, 0);
+        cleanup();
+    });
+}
+
+test('ホーム項目が購読結果から先に消えても、削除結果が確定するまで詳細を保持する', () => {
+    const event = { id: 'event', name: '確認用', group: 'routine', icon: 'star', notes: '', lastExecutedDate: null };
+    let events = [event];
+    const states = [];
+    let cursor = 0;
+    const jsx = (type, props) => ({ type, props });
+    const dependencies = {
+        react: {
+            useState: (initial) => {
+                const index = cursor++;
+                if (!(index in states)) states[index] = initial;
+                return [states[index], (value) => { states[index] = value; }];
+            },
+            useMemo: (fn) => fn(), useCallback: (fn) => fn,
+        },
+        'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
+        'date-fns': { format: () => '日付' }, 'date-fns/locale': { ja: {} },
+        'lucide-react': { Plus: 'Plus', Search: 'Search', Settings2: 'Settings2', X: 'X' },
+        '@/hooks/useEvents': { useEvents: () => ({ events, loading: false }) },
+        '@/hooks/useGifts': { useGifts: () => ({ gifts: [], loading: false }) },
+        '@/hooks/useBirthdays': { useBirthdays: () => ({ birthdays: [], loading: false }) },
+        '@/hooks/useNow': { useNow: () => 0 },
+        '@/contexts/AuthContext': { useAuth: () => ({ user: { uid: 'test' } }) },
+        '@/components/EventCard': { EventRow: 'EventRow' },
+        '@/components/ui': { Toast: 'Toast', GroupHeader: 'GroupHeader', LoadError: 'LoadError', cardClass: '' },
+        '@/lib/icons': { Avatar: 'Avatar', Glyph: 'Glyph', IconTile: 'IconTile' },
+        '@/types': { EVENT_GROUPS: [{ key: 'routine', label: '定期的なこと' }], tracksAnniversaries: () => false },
+        '@/lib/time': {},
+    };
+    for (const name of ['AddEventModal', 'EventDetailModal', 'GiftsTab', 'GiftSheet', 'BirthdaysTab', 'BirthdaySheet', 'SettingsTab']) {
+        dependencies[`@/components/${name}`] = { default: name };
+    }
+    const { default: Dashboard } = load('../src/components/Dashboard.tsx', dependencies);
+    const render = () => { cursor = 0; return Dashboard(); };
+    const find = (node, type) => {
+        if (!node || typeof node !== 'object') return undefined;
+        if (node.type === type) return node;
+        for (const child of [node.props?.children].flat(Infinity)) {
+            const result = find(child, type);
+            if (result) return result;
+        }
+    };
+    find(render(), 'EventRow').props.onOpen(event);
+    assert.equal(find(render(), 'EventDetailModal').props.event.id, event.id);
+    // Firestore's local snapshot arrives before the delete promise settles.
+    events = [];
+    const detail = find(render(), 'EventDetailModal');
+    assert.equal(detail.props.event.id, event.id);
+    detail.props.onClose();
+    assert.equal(find(render(), 'EventDetailModal'), undefined);
+});

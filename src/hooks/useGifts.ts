@@ -22,6 +22,14 @@ export function useGifts() {
     const [gifts, setGifts] = useState<Gift[]>([]);
     const [loading, setLoading] = useState(true);
 
+    const [error, setError] = useState<string | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    const retry = useCallback(() => {
+        setError(null);
+        setLoading(true);
+        setAttempt((value) => value + 1);
+    }, []);
+
     useEffect(() => {
         if (!user) return;
         const q = query(collection(getFirebaseDB(), 'users', user.uid, 'gifts'), orderBy('date', 'desc'));
@@ -45,14 +53,16 @@ export function useGifts() {
                         };
                     })
                 );
+                setError(null);
                 setLoading(false);
             },
             (error) => {
                 console.error('Failed to load gifts:', error);
+                setError('いただきものを読み込めませんでした。接続を確認して再試行してください。');
                 setLoading(false);
             }
         );
-    }, [user]);
+    }, [user, attempt]);
 
     const createGift = useCallback(
         async (data: GiftInput) => {
@@ -78,5 +88,5 @@ export function useGifts() {
         [user]
     );
 
-    return { gifts, loading, createGift, updateGift, deleteGift };
+    return { gifts, loading, error, retry, createGift, updateGift, deleteGift };
 }
