@@ -9,6 +9,7 @@ import { getFirebaseApp, getFirebaseDB } from '@/lib/firebase';
 export type PushSupport = 'supported' | 'needs-install' | 'unsupported';
 
 const TOKEN_KEY = 'lifetracker.pushToken';
+const OWNER_KEY = 'lifetracker.pushTokenOwner';
 
 function isIOS(): boolean {
     return (
@@ -44,18 +45,46 @@ function readStoredToken(): string | null {
     }
 }
 
-function writeStoredToken(token: string | null) {
+function readStoredOwner(): string | null {
     try {
-        if (token) localStorage.setItem(TOKEN_KEY, token);
-        else localStorage.removeItem(TOKEN_KEY);
+        return localStorage.getItem(OWNER_KEY);
     } catch {
-        // Storage unavailable (private mode); the server-side token still works.
+        return null;
+    }
+}
+
+function writeStoredToken(token: string | null, uid?: string) {
+    // Persist before registering on the server so logout can always find the token.
+    if (token && uid) {
+        localStorage.setItem(TOKEN_KEY, token);
+        localStorage.setItem(OWNER_KEY, uid);
+    } else {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(OWNER_KEY);
     }
 }
 
 /** Whether this device currently has notifications turned on. */
-export function isPushEnabledOnDevice(): boolean {
-    return typeof Notification !== 'undefined' && Notification.permission === 'granted' && !!readStoredToken();
+export function isPushEnabledOnDevice(uid: string): boolean {
+    return typeof Notification !== 'undefined' && Notification.permission === 'granted' && !!readStoredToken() && readStoredOwner() === uid;
+}
+
+/** Bind Firebase to our custom worker before deleting a token, including after reload. */
+async function revokeDeviceToken(): Promise<void> {
+    const registration = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    if (Notification.permission === 'granted') {
+        const messaging = getMessaging(getFirebaseApp());
+        await getToken(messaging, {
+            vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY,
+            serviceWorkerRegistration: registration,
+        });
+        if (!(await deleteToken(messaging))) throw new Error('通知を解除できませんでした');
+    } else {
+        // Permission may have been revoked in OS settings. getToken cannot run then.
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription && !(await subscription.unsubscribe())) throw new Error('通知を解除できませんでした');
+    }
 }
 
 /** Must be called from a user gesture (tap) — iOS rejects permission prompts otherwise. */
@@ -68,20 +97,31 @@ export async function enablePush(uid: string): Promise<void> {
 
     const registration = await navigator.serviceWorker.register('/sw.js');
     await navigator.serviceWorker.ready;
+    // Revoke legacy or another account's token before registering this account.
+    // Its old Firestore entry will be pruned by the sender once invalidated.
+    if (readStoredOwner() !== uid) {
+        await revokeDeviceToken();
+        writeStoredToken(null);
+    }
     const token = await getToken(getMessaging(getFirebaseApp()), { vapidKey, serviceWorkerRegistration: registration });
 
+    writeStoredToken(token, uid);
     await setDoc(doc(getFirebaseDB(), 'users', uid, 'fcmTokens', token), {
         token,
         userAgent: navigator.userAgent,
         createdAt: serverTimestamp(),
     });
-    writeStoredToken(token);
 }
 
 export async function disablePush(uid: string): Promise<void> {
     const token = readStoredToken();
-    if (token) await deleteDoc(doc(getFirebaseDB(), 'users', uid, 'fcmTokens', token));
-    await deleteToken(getMessaging(getFirebaseApp())).catch(() => undefined);
+    if (!token) return;
+    // Do not claim success (or log out) if revocation fails.
+    await revokeDeviceToken();
+    const owner = readStoredOwner();
+    if (!owner || owner === uid) {
+        await deleteDoc(doc(getFirebaseDB(), 'users', uid, 'fcmTokens', token));
+    }
     writeStoredToken(null);
 }
 

@@ -50,18 +50,21 @@ export function daysBetween(from: YMD, to: YMD): number {
 
 /** Years / months / days between two calendar dates, zero parts omitted. */
 export function spanParts(from: YMD, to: YMD): { value: number; unit: string }[] {
-    let years = to.y - from.y;
-    let months = to.m - from.m;
-    let days = to.d - from.d;
-    if (days < 0) {
-        months -= 1;
-        days += new Date(to.y, to.m - 1, 0).getDate();
-    }
-    if (months < 0) {
-        years -= 1;
-        months += 12;
-    }
-    if (years < 0) return [];
+    if (daysBetween(from, to) < 0) return [];
+    // Count complete calendar months, clamping the anchor to the month's end.
+    // Always use the original day so a short month does not shift later anchors.
+    const anchorAt = (months: number): YMD => {
+        const monthIndex = from.m - 1 + months;
+        const y = from.y + Math.floor(monthIndex / 12);
+        const m = monthIndex % 12 + 1;
+        const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        return { y, m, d: Math.min(from.d, lastDay) };
+    };
+    let totalMonths = (to.y - from.y) * 12 + to.m - from.m;
+    if (daysBetween(anchorAt(totalMonths), to) < 0) totalMonths--;
+    const years = Math.floor(totalMonths / 12);
+    const months = totalMonths % 12;
+    const days = daysBetween(anchorAt(totalMonths), to);
     return [
         { value: years, unit: '年' },
         { value: months, unit: 'ヶ月' },

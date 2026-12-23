@@ -16,6 +16,7 @@ import {
     sendPasswordResetEmail,
 } from 'firebase/auth';
 import { getFirebaseAuth } from '@/lib/firebase';
+import { disablePush } from '@/lib/notifications';
 
 interface AuthContextType {
     user: User | null;
@@ -62,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     const logOut = async () => {
+        if (user) await disablePush(user.uid);
         await signOut(getFirebaseAuth());
     };
 
