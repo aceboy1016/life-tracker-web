@@ -193,7 +193,16 @@ export default function BirthdaySheet({ birthday, gifts, now, onClose, onSave, o
                 <div>
                     <Label>誕生日</Label>
                     <div className="grid grid-cols-[1fr_1fr_1.3fr] gap-2">
-                        <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className={selectClass} aria-label="月">
+                        <select
+                            value={month}
+                            onChange={(e) => {
+                                const nextMonth = Number(e.target.value);
+                                setMonth(nextMonth);
+                                setDay((currentDay) => Math.min(currentDay, daysInMonth(nextMonth)));
+                            }}
+                            className={selectClass}
+                            aria-label="月"
+                        >
                             {MONTHS.map((m) => (
                                 <option key={m} value={m}>
                                     {m}月
@@ -201,7 +210,7 @@ export default function BirthdaySheet({ birthday, gifts, now, onClose, onSave, o
                             ))}
                         </select>
                         <select
-                            value={Math.min(day, maxDay)}
+                            value={day}
                             onChange={(e) => setDay(Number(e.target.value))}
                             className={selectClass}
                             aria-label="日"
